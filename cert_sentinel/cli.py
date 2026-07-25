@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Sequence
@@ -17,9 +18,12 @@ DEFAULT_PORT = 443
 @dataclass(slots=True)
 class CheckRow:
     target: str
+    host: str | None
+    port: int | None
     status: str
     days_remaining: int | None
-    expiry_date: str | None
+    not_after: str | None
+    issuer: str | None
     error: str | None = None
 
 
@@ -56,7 +60,7 @@ def _render_table(rows: list[CheckRow]) -> str:
 
     for row in rows:
         days = "-" if row.days_remaining is None else str(row.days_remaining)
-        expiry = row.expiry_date or "-"
+        expiry = row.not_after or "-"
         if row.error:
             expiry = f"error: {row.error}"
         table_rows.append([row.target, row.status, days, expiry])
@@ -73,6 +77,23 @@ def _render_table(rows: list[CheckRow]) -> str:
     lines = [_fmt(headers), separator]
     lines.extend(_fmt(row) for row in table_rows)
     return "\n".join(lines)
+
+
+def _render_json(rows: list[CheckRow]) -> str:
+    payload = [
+        {
+            "target": row.target,
+            "host": row.host,
+            "port": row.port,
+            "status": row.status,
+            "days_remaining": row.days_remaining,
+            "not_after": row.not_after,
+            "issuer": row.issuer,
+            "error": row.error,
+        }
+        for row in rows
+    ]
+    return json.dumps(payload, indent=2)
 
 
 def _run_check(targets: Sequence[str], warn_days: int) -> tuple[list[CheckRow], int]:
@@ -95,14 +116,42 @@ def _run_check(targets: Sequence[str], warn_days: int) -> tuple[list[CheckRow], 
             rows.append(
                 CheckRow(
                     target=rendered_target,
+                    host=host,
+                    port=port,
                     status=status,
                     days_remaining=evaluation.days_remaining,
-                    expiry_date=_format_expiry(cert_info.not_after),
+                    not_after=_format_expiry(cert_info.not_after),
+                    issuer=cert_info.issuer,
                 )
             )
-        except (CertificateFetchError, ValueError) as exc:
+        except CertificateFetchError as exc:
             saw_error = True
-            rows.append(CheckRow(target=target, status="error", days_remaining=None, expiry_date=None, error=str(exc)))
+            rows.append(
+                CheckRow(
+                    target=target,
+                    host=exc.host,
+                    port=exc.port,
+                    status="error",
+                    days_remaining=None,
+                    not_after=None,
+                    issuer=None,
+                    error=str(exc),
+                )
+            )
+        except ValueError as exc:
+            saw_error = True
+            rows.append(
+                CheckRow(
+                    target=target,
+                    host=None,
+                    port=None,
+                    status="error",
+                    days_remaining=None,
+                    not_after=None,
+                    issuer=None,
+                    error=str(exc),
+                )
+            )
 
     if saw_error:
         exit_code = 2
@@ -126,6 +175,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=30,
         help="warning threshold in days before expiry (default: 30)",
     )
+    check_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="emit machine-readable JSON output",
+    )
 
     return parser
 
@@ -136,7 +191,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "check":
         rows, exit_code = _run_check(args.targets, warn_days=args.warn_days)
-        print(_render_table(rows))
+        if args.json_output:
+            print(_render_json(rows))
+        else:
+            print(_render_table(rows))
         return exit_code
 
     parser.error(f"unknown command: {args.command}")

@@ -82,7 +82,7 @@ cert-sentinel check --targets endpoints.txt --warn-days 7 || {
 - [ ] Core certificate fetch + parse (M1)
 - [ ] Expiry evaluation and warning window (M1)
 - [ ] Targets file + multi-host scanning (M2)
-- [ ] JSON output + machine-friendly exit codes (M2)
+- [x] JSON output + machine-friendly exit codes (M2)
 - [ ] Health checks: self-signed, hostname mismatch, weak signature (M3)
 - [ ] Packaging and installation docs (M3)
 

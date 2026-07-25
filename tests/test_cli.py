@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from cert_sentinel.cli import main
@@ -115,3 +116,62 @@ def test_check_returns_exit_two_when_any_target_errors(monkeypatch, capsys) -> N
     assert "ok.test" in output
     assert "bad.test" in output
     assert "error" in output
+
+
+def test_check_json_output_is_parseable_and_includes_error_objects(monkeypatch, capsys) -> None:
+    def _fake_fetch(host: str, port: int = 443):
+        if host == "bad.test":
+            raise CertificateFetchError(host, port, "TLS failed")
+        return object()
+
+    monkeypatch.setattr("cert_sentinel.cli.fetch_certificate", _fake_fetch)
+    monkeypatch.setattr(
+        "cert_sentinel.cli.inspect_certificate",
+        lambda cert: _cert_info(datetime(2026, 5, 1, tzinfo=UTC)),
+    )
+    monkeypatch.setattr(
+        "cert_sentinel.cli.evaluate",
+        lambda cert_info, warn_days=30: EvaluationResult(status="warning", days_remaining=5),
+    )
+
+    exit_code = main(["check", "ok.test", "bad.test", "--json"])
+
+    assert exit_code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert isinstance(payload, list)
+    assert len(payload) == 2
+
+    ok_row = payload[0]
+    assert ok_row["host"] == "ok.test"
+    assert ok_row["port"] == 443
+    assert ok_row["status"] == "warning"
+    assert ok_row["days_remaining"] == 5
+    assert ok_row["not_after"] == "2026-05-01"
+    assert ok_row["issuer"] == "CN=Example Issuer"
+    assert ok_row["error"] is None
+
+    bad_row = payload[1]
+    assert bad_row["host"] == "bad.test"
+    assert bad_row["port"] == 443
+    assert bad_row["status"] == "error"
+    assert bad_row["days_remaining"] is None
+    assert bad_row["error"] is not None
+    assert "TLS failed" in bad_row["error"]
+
+
+def test_check_json_mode_preserves_warning_exit_code(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("cert_sentinel.cli.fetch_certificate", lambda host, port=443: object())
+    monkeypatch.setattr(
+        "cert_sentinel.cli.inspect_certificate",
+        lambda cert: _cert_info(datetime(2026, 2, 1, tzinfo=UTC)),
+    )
+    monkeypatch.setattr(
+        "cert_sentinel.cli.evaluate",
+        lambda cert_info, warn_days=30: EvaluationResult(status="warning", days_remaining=5),
+    )
+
+    exit_code = main(["check", "warn.test", "--json"])
+
+    assert exit_code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload[0]["status"] == "warning"
