@@ -6,6 +6,7 @@ import argparse
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Sequence
 
 from cert_sentinel.evaluate import evaluate
@@ -54,6 +55,24 @@ def _format_expiry(dt: datetime) -> str:
     return dt.date().isoformat()
 
 
+def _load_targets_file(path: str) -> list[str]:
+    targets: list[str] = []
+    for raw_line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        targets.append(line)
+    return targets
+
+
+def _summarize_rows(rows: list[CheckRow]) -> dict[str, int]:
+    summary = {"ok": 0, "warning": 0, "expired": 0, "error": 0}
+    for row in rows:
+        if row.status in summary:
+            summary[row.status] += 1
+    return summary
+
+
 def _render_table(rows: list[CheckRow]) -> str:
     headers = ["TARGET", "STATUS", "DAYS", "EXPIRY"]
     table_rows: list[list[str]] = []
@@ -76,6 +95,16 @@ def _render_table(rows: list[CheckRow]) -> str:
     separator = "  ".join("-" * width for width in widths)
     lines = [_fmt(headers), separator]
     lines.extend(_fmt(row) for row in table_rows)
+
+    summary = _summarize_rows(rows)
+    lines.append("")
+    lines.append(
+        "summary: "
+        f"ok={summary['ok']} "
+        f"warning={summary['warning']} "
+        f"expired={summary['expired']} "
+        f"error={summary['error']}"
+    )
     return "\n".join(lines)
 
 
@@ -168,7 +197,12 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     check_parser = subparsers.add_parser("check", help="check certificate status for one or more hosts")
-    check_parser.add_argument("targets", nargs="+", help="host or host:port targets")
+    check_parser.add_argument("targets", nargs="*", help="host or host:port targets")
+    check_parser.add_argument(
+        "--targets",
+        dest="targets_file",
+        help="path to a file with one host[:port] target per line",
+    )
     check_parser.add_argument(
         "--warn-days",
         type=int,
@@ -190,7 +224,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "check":
-        rows, exit_code = _run_check(args.targets, warn_days=args.warn_days)
+        targets = list(args.targets)
+        if args.targets_file:
+            targets.extend(_load_targets_file(args.targets_file))
+        if not targets:
+            parser.error("check requires at least one target via arguments or --targets")
+
+        rows, exit_code = _run_check(targets, warn_days=args.warn_days)
         if args.json_output:
             print(_render_json(rows))
         else:
