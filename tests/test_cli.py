@@ -175,3 +175,65 @@ def test_check_json_mode_preserves_warning_exit_code(monkeypatch, capsys) -> Non
     assert exit_code == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload[0]["status"] == "warning"
+
+
+def test_check_targets_file_scans_each_target_and_ignores_comments(monkeypatch, capsys, tmp_path) -> None:
+    targets_file = tmp_path / "hosts.txt"
+    targets_file.write_text("\n# primary hosts\na.test\n\n  b.test:8443\n# trailing comment\n", encoding="utf-8")
+
+    seen_targets: list[tuple[str, int]] = []
+
+    def _fake_fetch(host: str, port: int = 443):
+        seen_targets.append((host, port))
+        return object()
+
+    statuses = iter([
+        EvaluationResult(status="ok", days_remaining=50),
+        EvaluationResult(status="warning", days_remaining=3),
+    ])
+
+    monkeypatch.setattr("cert_sentinel.cli.fetch_certificate", _fake_fetch)
+    monkeypatch.setattr(
+        "cert_sentinel.cli.inspect_certificate",
+        lambda cert: _cert_info(datetime(2026, 5, 1, tzinfo=UTC)),
+    )
+    monkeypatch.setattr("cert_sentinel.cli.evaluate", lambda cert_info, warn_days=30: next(statuses))
+
+    exit_code = main(["check", "--targets", str(targets_file), "--warn-days", "14"])
+
+    assert exit_code == 1
+    assert seen_targets == [("a.test", 443), ("b.test", 8443)]
+
+    output = capsys.readouterr().out
+    assert "a.test" in output
+    assert "b.test:8443" in output
+    assert "summary: ok=1 warning=1 expired=0 error=0" in output
+
+
+def test_check_targets_file_errors_are_reported_without_aborting(monkeypatch, capsys, tmp_path) -> None:
+    targets_file = tmp_path / "hosts.txt"
+    targets_file.write_text("ok.test\n# comment\nboom.test\n", encoding="utf-8")
+
+    def _fake_fetch(host: str, port: int = 443):
+        if host == "boom.test":
+            raise CertificateFetchError(host, port, "network timeout")
+        return object()
+
+    monkeypatch.setattr("cert_sentinel.cli.fetch_certificate", _fake_fetch)
+    monkeypatch.setattr(
+        "cert_sentinel.cli.inspect_certificate",
+        lambda cert: _cert_info(datetime(2026, 5, 1, tzinfo=UTC)),
+    )
+    monkeypatch.setattr(
+        "cert_sentinel.cli.evaluate",
+        lambda cert_info, warn_days=30: EvaluationResult(status="ok", days_remaining=60),
+    )
+
+    exit_code = main(["check", "--targets", str(targets_file)])
+
+    assert exit_code == 2
+    output = capsys.readouterr().out
+    assert "ok.test" in output
+    assert "boom.test" in output
+    assert "error" in output
+    assert "summary: ok=1 warning=0 expired=0 error=1" in output
