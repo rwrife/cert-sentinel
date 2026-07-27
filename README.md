@@ -31,35 +31,54 @@ run it daily, and get a heads-up days or weeks before anything breaks.
   danger window.
 - **Security reviews** flagging self-signed, weak, or hostname-mismatched certs.
 
-## How to use
+## Installation
 
-> Status: early scaffolding. The CLI described below is the target interface;
-> see the issue backlog for implementation progress.
+### Install from a local checkout
 
 ```bash
-# Check a single host (defaults to port 443)
-cert-sentinel check example.com
-
-# Check several endpoints, warn if expiring within 30 days
-cert-sentinel check example.com:443 api.example.com:8443 --warn-days 30
-
-# Read targets from a file (one host[:port] per line)
-cert-sentinel check --targets hosts.txt --warn-days 14
-
-# Inspect a local certificate file
-cert-sentinel inspect ./certs/server.pem
-
-# JSON output for piping into other tools / alerting
-cert-sentinel check --targets hosts.txt --json
+git clone https://github.com/rwrife/cert-sentinel.git
+cd cert-sentinel
+python3 -m pip install .
 ```
 
-Exit codes are designed for automation:
+### Install directly from GitHub
+
+```bash
+python3 -m pip install git+https://github.com/rwrife/cert-sentinel.git
+```
+
+After install, verify the CLI is available:
+
+```bash
+cert-sentinel --help
+```
+
+## Usage
+
+```bash
+# 1) Check a single host (defaults to port 443)
+cert-sentinel check example.com
+
+# 2) Check several endpoints with a custom warning window
+cert-sentinel check example.com:443 api.example.com:8443 --warn-days 30
+
+# 3) Read targets from a file and emit JSON for automation
+cert-sentinel check --targets hosts.txt --warn-days 14 --json
+```
+
+The `check` command currently supports:
+- positional `host` / `host:port` targets
+- `--targets` file input (one `host[:port]` per line, comments allowed)
+- `--warn-days` threshold tuning
+- `--json` machine-readable output
+
+Exit codes are automation-friendly:
 
 - `0` — all certificates healthy and outside the warning window
-- `1` — one or more certificates inside the warning window or expired
-- `2` — a connection/inspection error occurred
+- `1` — one or more certificates are in warning/expired/not-yet-valid state
+- `2` — one or more target fetch/parse errors occurred
 
-## Example commands or workflows
+## Example workflows
 
 **Daily cron digest:**
 
@@ -79,12 +98,12 @@ cert-sentinel check --targets endpoints.txt --warn-days 7 || {
 ## Current status / next milestones
 
 - [x] Repo bootstrapped with README and PLAN
-- [ ] Core certificate fetch + parse (M1)
-- [ ] Expiry evaluation and warning window (M1)
-- [ ] Targets file + multi-host scanning (M2)
+- [x] Core certificate fetch + parse (M1)
+- [x] Expiry evaluation and warning window (M1)
+- [x] Targets file + multi-host scanning (M2)
 - [x] JSON output + machine-friendly exit codes (M2)
 - [ ] Health checks: self-signed, hostname mismatch, weak signature (M3)
-- [ ] Packaging and installation docs (M3)
+- [x] Packaging and installation docs (M3)
 
 See [PLAN.md](./PLAN.md) for scope, approach, and milestones, and the
 [issue tracker](https://github.com/rwrife/cert-sentinel/issues) for the current
