@@ -17,7 +17,9 @@ class CertificateInfo:
     subject_alt_names: list[str]
     not_before: datetime
     not_after: datetime
+    subject: str
     issuer: str
+    is_self_signed: bool
     signature_algorithm: str | None
 
 
@@ -79,6 +81,8 @@ def inspect_certificate(cert: x509.Certificate) -> CertificateInfo:
         subject_alt_names=_extract_subject_alt_names(cert),
         not_before=not_before,
         not_after=not_after,
+        subject=cert.subject.rfc4514_string(),
         issuer=cert.issuer.rfc4514_string(),
+        is_self_signed=cert.subject == cert.issuer,
         signature_algorithm=_extract_signature_algorithm(cert),
     )

@@ -25,6 +25,10 @@ class CheckRow:
     days_remaining: int | None
     not_after: str | None
     issuer: str | None
+    flags: list[str]
+    self_signed: bool
+    hostname_mismatch: bool
+    weak_signature: bool
     error: str | None = None
 
 
@@ -66,7 +70,7 @@ def _load_targets_file(path: str) -> list[str]:
 
 
 def _summarize_rows(rows: list[CheckRow]) -> dict[str, int]:
-    summary = {"ok": 0, "warning": 0, "expired": 0, "error": 0}
+    summary = {"ok": 0, "warning": 0, "expired": 0, "not_yet_valid": 0, "error": 0}
     for row in rows:
         if row.status in summary:
             summary[row.status] += 1
@@ -74,15 +78,16 @@ def _summarize_rows(rows: list[CheckRow]) -> dict[str, int]:
 
 
 def _render_table(rows: list[CheckRow]) -> str:
-    headers = ["TARGET", "STATUS", "DAYS", "EXPIRY"]
+    headers = ["TARGET", "STATUS", "FLAGS", "DAYS", "EXPIRY"]
     table_rows: list[list[str]] = []
 
     for row in rows:
         days = "-" if row.days_remaining is None else str(row.days_remaining)
         expiry = row.not_after or "-"
+        flags = ",".join(row.flags) if row.flags else "-"
         if row.error:
             expiry = f"error: {row.error}"
-        table_rows.append([row.target, row.status, days, expiry])
+        table_rows.append([row.target, row.status, flags, days, expiry])
 
     widths = [len(h) for h in headers]
     for table_row in table_rows:
@@ -103,6 +108,7 @@ def _render_table(rows: list[CheckRow]) -> str:
         f"ok={summary['ok']} "
         f"warning={summary['warning']} "
         f"expired={summary['expired']} "
+        f"not_yet_valid={summary['not_yet_valid']} "
         f"error={summary['error']}"
     )
     return "\n".join(lines)
@@ -118,6 +124,10 @@ def _render_json(rows: list[CheckRow]) -> str:
             "days_remaining": row.days_remaining,
             "not_after": row.not_after,
             "issuer": row.issuer,
+            "flags": row.flags,
+            "self_signed": row.self_signed,
+            "hostname_mismatch": row.hostname_mismatch,
+            "weak_signature": row.weak_signature,
             "error": row.error,
         }
         for row in rows
@@ -135,7 +145,7 @@ def _run_check(targets: Sequence[str], warn_days: int) -> tuple[list[CheckRow], 
             host, port = _parse_target(target)
             cert = fetch_certificate(host, port=port)
             cert_info = inspect_certificate(cert)
-            evaluation = evaluate(cert_info, warn_days=warn_days)
+            evaluation = evaluate(cert_info, warn_days=warn_days, requested_host=host)
 
             status = evaluation.status
             if status != "ok":
@@ -151,6 +161,10 @@ def _run_check(targets: Sequence[str], warn_days: int) -> tuple[list[CheckRow], 
                     days_remaining=evaluation.days_remaining,
                     not_after=_format_expiry(cert_info.not_after),
                     issuer=cert_info.issuer,
+                    flags=evaluation.flags,
+                    self_signed=evaluation.self_signed,
+                    hostname_mismatch=evaluation.hostname_mismatch,
+                    weak_signature=evaluation.weak_signature,
                 )
             )
         except CertificateFetchError as exc:
@@ -164,6 +178,10 @@ def _run_check(targets: Sequence[str], warn_days: int) -> tuple[list[CheckRow], 
                     days_remaining=None,
                     not_after=None,
                     issuer=None,
+                    flags=[],
+                    self_signed=False,
+                    hostname_mismatch=False,
+                    weak_signature=False,
                     error=str(exc),
                 )
             )
@@ -178,6 +196,10 @@ def _run_check(targets: Sequence[str], warn_days: int) -> tuple[list[CheckRow], 
                     days_remaining=None,
                     not_after=None,
                     issuer=None,
+                    flags=[],
+                    self_signed=False,
+                    hostname_mismatch=False,
+                    weak_signature=False,
                     error=str(exc),
                 )
             )

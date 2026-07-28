@@ -102,7 +102,7 @@ cert-sentinel check --targets endpoints.txt --warn-days 7 || {
 - [x] Expiry evaluation and warning window (M1)
 - [x] Targets file + multi-host scanning (M2)
 - [x] JSON output + machine-friendly exit codes (M2)
-- [ ] Health checks: self-signed, hostname mismatch, weak signature (M3)
+- [x] Health checks: self-signed, hostname mismatch, weak signature (M3)
 - [x] Packaging and installation docs (M3)
 
 See [PLAN.md](./PLAN.md) for scope, approach, and milestones, and the
