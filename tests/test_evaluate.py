@@ -14,7 +14,9 @@ def _cert_info(*, not_before: datetime, not_after: datetime) -> CertificateInfo:
         subject_alt_names=["example.test"],
         not_before=not_before,
         not_after=not_after,
+        subject="CN=example.test",
         issuer="CN=Example Issuer",
+        is_self_signed=False,
         signature_algorithm="sha256",
     )
 
@@ -69,6 +71,50 @@ def test_evaluate_marks_not_yet_valid_distinctly() -> None:
 
     assert result.status == "not_yet_valid"
     assert result.days_remaining == 30
+
+
+def test_evaluate_sets_self_signed_flag() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    info = _cert_info(
+        not_before=now - timedelta(days=1),
+        not_after=now + timedelta(days=30),
+    )
+    info.is_self_signed = True
+
+    result = evaluate(info, warn_days=14, now=now, requested_host="example.test")
+
+    assert result.status == "warning"
+    assert result.self_signed is True
+    assert "self_signed" in result.flags
+
+
+def test_evaluate_sets_hostname_mismatch_flag() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    info = _cert_info(
+        not_before=now - timedelta(days=1),
+        not_after=now + timedelta(days=30),
+    )
+
+    result = evaluate(info, warn_days=14, now=now, requested_host="other.test")
+
+    assert result.status == "warning"
+    assert result.hostname_mismatch is True
+    assert "hostname_mismatch" in result.flags
+
+
+def test_evaluate_sets_weak_signature_flag_for_sha1() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    info = _cert_info(
+        not_before=now - timedelta(days=1),
+        not_after=now + timedelta(days=30),
+    )
+    info.signature_algorithm = "sha1"
+
+    result = evaluate(info, warn_days=14, now=now, requested_host="example.test")
+
+    assert result.status == "warning"
+    assert result.weak_signature is True
+    assert "weak_signature" in result.flags
 
 
 @pytest.mark.parametrize("warn_days", [-1, 3.5])

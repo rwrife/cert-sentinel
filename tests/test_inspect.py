@@ -41,7 +41,9 @@ def test_inspect_certificate_extracts_requested_fields() -> None:
     assert info.subject_alt_names == ["example.test", "127.0.0.1"]
     assert info.not_before.tzinfo == UTC
     assert info.not_after.tzinfo == UTC
+    assert info.subject == "CN=example.test"
     assert "CN=example.test" in info.issuer
+    assert info.is_self_signed is True
     assert isinstance(info.signature_algorithm, str)
     assert info.signature_algorithm
 
@@ -58,3 +60,5 @@ def test_inspect_certificate_handles_missing_optional_fields() -> None:
     assert info.subject_alt_names == []
     assert info.not_before.tzinfo == UTC
     assert info.not_after.tzinfo == UTC
+    assert "O=No CN Org" in info.subject
+    assert info.is_self_signed is True

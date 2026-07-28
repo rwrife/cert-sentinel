@@ -15,7 +15,9 @@ def _cert_info(not_after: datetime) -> CertificateInfo:
         subject_alt_names=["example.test"],
         not_before=datetime.now(UTC) - timedelta(days=1),
         not_after=not_after,
+        subject="CN=example.test",
         issuer="CN=Example Issuer",
+        is_self_signed=False,
         signature_algorithm="sha256",
     )
 
@@ -30,7 +32,7 @@ def test_check_single_host_prints_one_row_and_exit_zero(monkeypatch, capsys) -> 
     )
     monkeypatch.setattr(
         "cert_sentinel.cli.evaluate",
-        lambda cert_info, warn_days=30: EvaluationResult(status="ok", days_remaining=31),
+        lambda cert_info, warn_days=30, requested_host=None: EvaluationResult(status="ok", days_remaining=31),
     )
 
     exit_code = main(["check", "example.com"])
@@ -52,7 +54,7 @@ def test_check_multiple_hosts_and_warn_days_are_honored(monkeypatch, capsys) -> 
     def _fake_inspect(_cert):
         return _cert_info(datetime(2026, 3, 1, tzinfo=UTC))
 
-    def _fake_evaluate(cert_info, warn_days=30):
+    def _fake_evaluate(cert_info, warn_days=30, requested_host=None):
         warn_days_seen.append(warn_days)
         return EvaluationResult(status="ok", days_remaining=22)
 
@@ -82,7 +84,7 @@ def test_check_returns_exit_one_for_warning_or_expired(monkeypatch, capsys) -> N
         "cert_sentinel.cli.inspect_certificate",
         lambda cert: _cert_info(datetime(2026, 1, 20, tzinfo=UTC)),
     )
-    monkeypatch.setattr("cert_sentinel.cli.evaluate", lambda cert_info, warn_days=30: next(statuses))
+    monkeypatch.setattr("cert_sentinel.cli.evaluate", lambda cert_info, warn_days=30, requested_host=None: next(statuses))
 
     exit_code = main(["check", "warn.test", "expired.test"])
 
@@ -106,7 +108,7 @@ def test_check_returns_exit_two_when_any_target_errors(monkeypatch, capsys) -> N
     )
     monkeypatch.setattr(
         "cert_sentinel.cli.evaluate",
-        lambda cert_info, warn_days=30: EvaluationResult(status="ok", days_remaining=60),
+        lambda cert_info, warn_days=30, requested_host=None: EvaluationResult(status="ok", days_remaining=60),
     )
 
     exit_code = main(["check", "ok.test", "bad.test"])
@@ -131,7 +133,7 @@ def test_check_json_output_is_parseable_and_includes_error_objects(monkeypatch, 
     )
     monkeypatch.setattr(
         "cert_sentinel.cli.evaluate",
-        lambda cert_info, warn_days=30: EvaluationResult(status="warning", days_remaining=5),
+        lambda cert_info, warn_days=30, requested_host=None: EvaluationResult(status="warning", days_remaining=5),
     )
 
     exit_code = main(["check", "ok.test", "bad.test", "--json"])
@@ -148,6 +150,10 @@ def test_check_json_output_is_parseable_and_includes_error_objects(monkeypatch, 
     assert ok_row["days_remaining"] == 5
     assert ok_row["not_after"] == "2026-05-01"
     assert ok_row["issuer"] == "CN=Example Issuer"
+    assert ok_row["flags"] == []
+    assert ok_row["self_signed"] is False
+    assert ok_row["hostname_mismatch"] is False
+    assert ok_row["weak_signature"] is False
     assert ok_row["error"] is None
 
     bad_row = payload[1]
@@ -155,6 +161,10 @@ def test_check_json_output_is_parseable_and_includes_error_objects(monkeypatch, 
     assert bad_row["port"] == 443
     assert bad_row["status"] == "error"
     assert bad_row["days_remaining"] is None
+    assert bad_row["flags"] == []
+    assert bad_row["self_signed"] is False
+    assert bad_row["hostname_mismatch"] is False
+    assert bad_row["weak_signature"] is False
     assert bad_row["error"] is not None
     assert "TLS failed" in bad_row["error"]
 
@@ -167,7 +177,7 @@ def test_check_json_mode_preserves_warning_exit_code(monkeypatch, capsys) -> Non
     )
     monkeypatch.setattr(
         "cert_sentinel.cli.evaluate",
-        lambda cert_info, warn_days=30: EvaluationResult(status="warning", days_remaining=5),
+        lambda cert_info, warn_days=30, requested_host=None: EvaluationResult(status="warning", days_remaining=5),
     )
 
     exit_code = main(["check", "warn.test", "--json"])
@@ -175,6 +185,31 @@ def test_check_json_mode_preserves_warning_exit_code(monkeypatch, capsys) -> Non
     assert exit_code == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload[0]["status"] == "warning"
+
+
+def test_check_table_output_includes_health_flags(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("cert_sentinel.cli.fetch_certificate", lambda host, port=443: object())
+    monkeypatch.setattr(
+        "cert_sentinel.cli.inspect_certificate",
+        lambda cert: _cert_info(datetime(2026, 2, 1, tzinfo=UTC)),
+    )
+    monkeypatch.setattr(
+        "cert_sentinel.cli.evaluate",
+        lambda cert_info, warn_days=30, requested_host=None: EvaluationResult(
+            status="warning",
+            days_remaining=20,
+            self_signed=True,
+            hostname_mismatch=True,
+            weak_signature=True,
+        ),
+    )
+
+    exit_code = main(["check", "warn.test"])
+
+    assert exit_code == 1
+    output = capsys.readouterr().out
+    assert "FLAGS" in output
+    assert "self_signed,hostname_mismatch,weak_signature" in output
 
 
 def test_check_targets_file_scans_each_target_and_ignores_comments(monkeypatch, capsys, tmp_path) -> None:
@@ -197,7 +232,7 @@ def test_check_targets_file_scans_each_target_and_ignores_comments(monkeypatch, 
         "cert_sentinel.cli.inspect_certificate",
         lambda cert: _cert_info(datetime(2026, 5, 1, tzinfo=UTC)),
     )
-    monkeypatch.setattr("cert_sentinel.cli.evaluate", lambda cert_info, warn_days=30: next(statuses))
+    monkeypatch.setattr("cert_sentinel.cli.evaluate", lambda cert_info, warn_days=30, requested_host=None: next(statuses))
 
     exit_code = main(["check", "--targets", str(targets_file), "--warn-days", "14"])
 
@@ -207,7 +242,7 @@ def test_check_targets_file_scans_each_target_and_ignores_comments(monkeypatch, 
     output = capsys.readouterr().out
     assert "a.test" in output
     assert "b.test:8443" in output
-    assert "summary: ok=1 warning=1 expired=0 error=0" in output
+    assert "summary: ok=1 warning=1 expired=0 not_yet_valid=0 error=0" in output
 
 
 def test_check_targets_file_errors_are_reported_without_aborting(monkeypatch, capsys, tmp_path) -> None:
@@ -226,7 +261,7 @@ def test_check_targets_file_errors_are_reported_without_aborting(monkeypatch, ca
     )
     monkeypatch.setattr(
         "cert_sentinel.cli.evaluate",
-        lambda cert_info, warn_days=30: EvaluationResult(status="ok", days_remaining=60),
+        lambda cert_info, warn_days=30, requested_host=None: EvaluationResult(status="ok", days_remaining=60),
     )
 
     exit_code = main(["check", "--targets", str(targets_file)])
@@ -236,4 +271,4 @@ def test_check_targets_file_errors_are_reported_without_aborting(monkeypatch, ca
     assert "ok.test" in output
     assert "boom.test" in output
     assert "error" in output
-    assert "summary: ok=1 warning=0 expired=0 error=1" in output
+    assert "summary: ok=1 warning=0 expired=0 not_yet_valid=0 error=1" in output
