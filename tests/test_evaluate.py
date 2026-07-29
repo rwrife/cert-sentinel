@@ -47,6 +47,30 @@ def test_evaluate_marks_warning_when_expiry_is_within_window() -> None:
     assert result.days_remaining == 7
 
 
+def test_evaluate_does_not_warn_when_expiry_is_exactly_warn_window() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    info = _cert_info(
+        not_before=now - timedelta(days=1),
+        not_after=now + timedelta(days=30),
+    )
+
+    result = evaluate(info, warn_days=30, now=now)
+
+    assert result.status == "ok"
+    assert result.days_remaining == 30
+
+
+def test_evaluate_warn_window_is_configurable() -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    info = _cert_info(
+        not_before=now - timedelta(days=1),
+        not_after=now + timedelta(days=10),
+    )
+
+    assert evaluate(info, warn_days=7, now=now).status == "ok"
+    assert evaluate(info, warn_days=14, now=now).status == "warning"
+
+
 def test_evaluate_marks_expired_when_not_after_has_passed() -> None:
     now = datetime(2026, 1, 10, tzinfo=UTC)
     info = _cert_info(
